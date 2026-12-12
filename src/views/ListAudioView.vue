@@ -31,23 +31,31 @@
                 lines="two"
                 item-props
             >
-                <v-list-item
-                v-for="track in trackListStore.playlistFilteredWithStats"
-                    :key="track.id"
-                    @click="trackListStore.selectTrack(track)"
-                :subtitle="`${track.n_segments} фраз. · Прослушано: ${formatListenCount(track.listenCount)}`"
-                >
-                    <template v-slot:prepend>
-                        <v-avatar :color="!isDark ? 'grey-lighten-1' : 'grey-darken-3'">
-                            <v-icon :color="'white'">mdi-volume-high</v-icon>
-                        </v-avatar>
-                    </template>
+                <template v-for="textbook in trackListStore.libraryFiltered" :key="`t${textbook.id}`">
+                    <v-list-subheader class="text-h6 textbook-header">{{ textbook.title }}</v-list-subheader>
 
-                    <span class="text-primary">{{ track.title }}</span>
-                    <template v-slot:append>
-                        {{ toHHMMSS(track.length) }}
+                    <template v-for="chapter in textbook.chapters" :key="`c${chapter.id}`">
+                        <v-list-subheader>{{ chapter.title }}</v-list-subheader>
+
+                        <v-list-item
+                            v-for="track in chapter.tracks"
+                            :key="track.id"
+                            @click="trackListStore.selectTrack(track)"
+                            :subtitle="`${track.n_segments} фраз. · Прослушано: ${formatListenCount(track.listenCount)}`"
+                        >
+                            <template v-slot:prepend>
+                                <v-avatar :color="!isDark ? 'grey-lighten-1' : 'grey-darken-3'">
+                                    <v-icon :color="'white'">mdi-volume-high</v-icon>
+                                </v-avatar>
+                            </template>
+
+                            <span class="text-primary">{{ track.title }}</span>
+                            <template v-slot:append>
+                                {{ toHHMMSS(track.length) }}
+                            </template>
+                        </v-list-item>
                     </template>
-                </v-list-item>
+                </template>
 
                 <v-list-item v-if="!trackListStore.isAnyTracksMatching">
                     <v-list-item-title>Нет записей</v-list-item-title>
@@ -85,6 +93,10 @@ const pullToRefresh = async ({done}) => {
 </script>
 
 <style>
+.textbook-header {
+    font-weight: 600;
+}
+
 .appbar {
     padding-top: env(safe-area-inset-top);
 }

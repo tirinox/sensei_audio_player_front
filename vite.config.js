@@ -44,13 +44,21 @@ export default defineConfig({
             },
             workbox: {
                 clientsClaim: true,
-                skipWaiting: true
+                skipWaiting: true,
+                // the API and the Django admin are not part of the app shell
+                navigateFallbackDenylist: [/^\/api\//, /^\/admin\//],
             },
             devOptions: {
                 enabled: true
             }
         })
     ],
+    server: {
+        proxy: {
+            // Django dev server: DEBUG=1 uv run python manage.py runserver 8411
+            '/api': process.env.API_PROXY || 'http://127.0.0.1:8411',
+        },
+    },
     resolve: {
         alias: {
             '@': fileURLToPath(new URL('./src', import.meta.url))

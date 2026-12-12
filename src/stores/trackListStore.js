@@ -1,65 +1,56 @@
 import {defineStore} from 'pinia';
 import {usePlayerStore} from "@/stores/playerStore.js";
 import router from "@/router/index.js";
-import {fetchPlaylistByCode} from "@/helpers/playlistByCode.js";
 import {useListenStatsStore} from "@/stores/listenStatsStore.js";
+import {useAccess} from "@/stores/protectionStore.js";
+import {api} from "@/helpers/api.js";
+
+function matchesQuery(track, query) {
+    return [track.title, track.chapterTitle, track.textbookTitle, track.digest]
+        .some(text => text?.toLowerCase().includes(query));
+}
 
 export const useTrackListStore = defineStore('trackList', {
     state: () => ({
         searchQuery: '',
-        playlist: [],
-        currentTrack: null,
+        library: [],  // textbooks -> chapters -> tracks, as /api/library returns them
         isLoadingPlaylist: false,
-        _currentCode: '',
     }),
     actions: {
-        async fetchPlaylist(code = this._currentCode) {
+        async fetchLibrary() {
             try {
                 this.isLoadingPlaylist = true;
-                const result = await fetchPlaylistByCode(code);
-                if (!result.success) {
-                    return result;
-                }
+                this.library = await api('/library');
 
-                this._currentCode = result.code;
                 const listenStatsStore = useListenStatsStore();
-                await listenStatsStore.loadForCode(result.code);
-                this.playlist = result.playlist;
+                await listenStatsStore.loadForStudent(useAccess().student?.id);
+
                 if (this.playlist.length > 0) {
+                    // the player view expects some track to be there
                     const playerStore = usePlayerStore();
-                    await playerStore.fetchTrack(this.playlist[0], this.dbBaseURL);
+                    await playerStore.fetchTrack(this.playlist[0]);
                 }
-                console.info(`Playlist len: ${this.playlist.length}`)
-                return result
-            } catch (error) {
-                console.error('Error fetching playlist:', error);
-                return {
-                    success: false,
-                    error,
-                    code: this._currentCode,
-                    trackCount: 0,
-                }
+                console.info(`Library: ${this.playlist.length} tracks`);
             } finally {
                 this.isLoadingPlaylist = false;
             }
         },
 
         async selectTrack(track) {
-            if (!track || !track.audio_file) {
+            if (!track?.id) {
                 console.warn("Invalid track selected:", track);
                 return;
             }
 
             const playerStore = usePlayerStore();
-            await playerStore.selectTrack(track, this.dbBaseURL);
+            await playerStore.selectTrack(track);
             router.push('/player');
         },
 
         async pickRandom() {
             if (this.playlist.length > 0) {
                 const randomIndex = Math.floor(Math.random() * this.playlist.length);
-                const randomTrack = this.playlist[randomIndex];
-                await this.selectTrack(randomTrack);
+                await this.selectTrack(this.playlist[randomIndex]);
             } else {
                 console.warn("Playlist is empty, cannot pick a random track.");
             }
@@ -67,41 +58,38 @@ export const useTrackListStore = defineStore('trackList', {
 
     },
     getters: {
-        currentCode() {
-            return this._currentCode;
-        },
-
-        dbBaseURL() {
-            return `/audio_db/${this._currentCode}`
-        },
-
-        playlistFiltered() {
-            try {
-                if (!this.searchQuery) {
-                    return this.playlist;
-                } else {
-                    const searchQ = this.searchQuery.trim().toLowerCase()
-                    return this.playlist.filter(track => {
-                        return track.title.toLowerCase().includes(searchQ) || track.digest?.toLowerCase().includes(searchQ)
-                    });
-                }
-            } catch (e) {
-                console.error(e)
-                return []
-            }
-        },
-
-        playlistFilteredWithStats() {
-            const listenStatsStore = useListenStatsStore();
-
-            return this.playlistFiltered.map(track => ({
+        // All tracks in order, each knowing its textbook and chapter
+        playlist() {
+            return this.library.flatMap(textbook => textbook.chapters.flatMap(chapter => chapter.tracks.map(track => ({
                 ...track,
-                listenCount: listenStatsStore.getTrackListenCount(this._currentCode, track.audio_file),
-            }));
+                textbookTitle: textbook.title,
+                chapterTitle: chapter.title,
+            }))));
+        },
+
+        // The library filtered by the search, with listen counts; empty chapters and textbooks are dropped
+        libraryFiltered() {
+            const listenStatsStore = useListenStatsStore();
+            const query = (this.searchQuery || '').trim().toLowerCase();
+
+            return this.library.map(textbook => ({
+                ...textbook,
+                chapters: textbook.chapters.map(chapter => ({
+                    ...chapter,
+                    tracks: chapter.tracks
+                        .map(track => ({
+                            ...track,
+                            textbookTitle: textbook.title,
+                            chapterTitle: chapter.title,
+                            listenCount: listenStatsStore.getTrackListenCount(track.id),
+                        }))
+                        .filter(track => !query || matchesQuery(track, query)),
+                })).filter(chapter => chapter.tracks.length > 0),
+            })).filter(textbook => textbook.chapters.length > 0);
         },
 
         isAnyTracksMatching() {
-            return this.playlistFiltered.length > 0;
+            return this.libraryFiltered.length > 0;
         }
     },
 })

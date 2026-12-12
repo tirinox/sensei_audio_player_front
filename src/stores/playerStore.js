@@ -1,7 +1,7 @@
 import {defineStore} from 'pinia';
 import {Howl} from 'howler';
-import {useTrackListStore} from "@/stores/trackListStore.js";
 import {useListenStatsStore} from "@/stores/listenStatsStore.js";
+import {api} from "@/helpers/api.js";
 
 
 export const usePlayerStore = defineStore('player', {
@@ -25,29 +25,12 @@ export const usePlayerStore = defineStore('player', {
     actions: {
         async fetchTrack(track) {
             try {
-                const segmentFile = track['segment_file']
-                const audioFile = track['audio_file']
-                const metaFile = `${this.currentDbBaseURL}/${segmentFile}?r=${Math.random()}`;
-                console.info('Fetching track:', metaFile);
-                const response = await fetch(metaFile);
-                const t = await response.json();
-
-                Object.assign(t, track)
-                t.title = track['title'] || audioFile;
-
-                const newSegments = []
-                let i = 1
-                for (let s of Object.values(t.segments)) {
-                    newSegments.push({
-                        ...s,
-                        id: i,
-                    })
-                    ++i
-                }
-                t.segments = newSegments
+                const t = await api(`/tracks/${track.id}`);
+                // segments: {start_ms, end_ms, text (with furigana), plain_text}; id = phrase number from 1
+                t.segments = t.segments.map((segment, i) => ({...segment, id: i + 1}));
 
                 this.currentTrack = t;
-                console.info(`Track: ${t.title} (${t.filename}) contains ${t.total_segments} phrases`);
+                console.info(`Track: ${t.title} contains ${t.segments.length} phrases`);
                 return t
             } catch (error) {
                 console.error('Error fetching track:');
@@ -75,16 +58,15 @@ export const usePlayerStore = defineStore('player', {
             const sprites = {}
 
             let i = 1
-            for (const segment of Object.values(tr.segments)) {
-                sprites[i] = [segment.start, segment.end - segment.start];
+            for (const segment of tr.segments) {
+                sprites[i] = [segment.start_ms, segment.end_ms - segment.start_ms];
                 i++;
             }
 
-            const audioFile = `${this.currentDbBaseURL}/${tr.audio_file}`
-
-            console.log('Will load track:', audioFile);
+            console.log('Will load track:', tr.audio_url);
             this._howler = new Howl({
-                src: [audioFile],
+                src: [tr.audio_url],
+                format: ['mp3'],  // the URL has no extension to guess it from
                 sprite: sprites,
                 html5: true,
             });
@@ -187,7 +169,7 @@ export const usePlayerStore = defineStore('player', {
 
             const trackDurationMs = this.currentTrackDurationMs;
             if (!(trackDurationMs > 0)) {
-                throw new Error(`Track duration is invalid for ${this.currentTrack.audio_file}`);
+                throw new Error(`Track duration is invalid for ${this.currentTrack.title}`);
             }
 
             const phraseDurationMs = this.currentPhraseDurationMs;
@@ -195,12 +177,10 @@ export const usePlayerStore = defineStore('player', {
                 return;
             }
 
-            const trackListStore = useTrackListStore();
             const listenStatsStore = useListenStatsStore();
 
             await listenStatsStore.addTrackListen({
-                accessCode: trackListStore.currentCode,
-                audioFile: this.currentTrack.audio_file,
+                trackId: this.currentTrack.id,
                 amount: phraseDurationMs / trackDurationMs,
             });
         },
@@ -381,7 +361,7 @@ export const usePlayerStore = defineStore('player', {
             }
 
             const durationSeconds = this.currentPhraseDurationMs / 1000;
-            const startSeconds = (this.currentPhrase?.start || 0) / 1000;
+            const startSeconds = (this.currentPhrase?.start_ms || 0) / 1000;
             let normalizedSeek = seekValue;
 
             if (normalizedSeek > durationSeconds + 0.25) {
@@ -460,7 +440,7 @@ export const usePlayerStore = defineStore('player', {
                 return 0;
             }
 
-            return Math.max(this.currentPhrase.end - this.currentPhrase.start, 0);
+            return Math.max(this.currentPhrase.end_ms - this.currentPhrase.start_ms, 0);
         },
         currentPhraseProgressPercent() {
             if (!this.currentPhraseDurationMs) {
@@ -476,7 +456,7 @@ export const usePlayerStore = defineStore('player', {
             }
 
             return (this.currentTrack?.segments || []).reduce((maxDuration, segment) => {
-                return Math.max(maxDuration, Number(segment?.end) || 0);
+                return Math.max(maxDuration, Number(segment?.end_ms) || 0);
             }, 0);
         },
         totalPhrases() {
@@ -489,13 +469,7 @@ export const usePlayerStore = defineStore('player', {
             return this._playbackRate;
         },
         title() {
-            const title = this.currentTrack ? this.currentTrack.title : 'Проигрыватель'
-            // remove "lb_" from the beginning of the title
-            return title.replace(/^lb_/, '').trim();
-        },
-        currentDbBaseURL() {
-            const trackListStore = useTrackListStore();
-            return trackListStore.dbBaseURL;
+            return this.currentTrack ? this.currentTrack.title : 'Проигрыватель'
         },
         sections() {
             const sections = [];
@@ -528,7 +502,7 @@ export const usePlayerStore = defineStore('player', {
 
             for (let i = 0; i < segments.length; i++) {
                 const s = segments[i];
-                const text = (s.original_text || '').trim();
+                const text = (s.plain_text || '').trim();
 
                 if (reSectionStart.test(text)) {
                     sections.push({index: i + 1, text});

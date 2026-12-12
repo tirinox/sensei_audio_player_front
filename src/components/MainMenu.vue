@@ -128,7 +128,7 @@ function closeMenu() {
 }
 
 async function refreshPlaylist() {
-    await trackListStore.fetchPlaylist()
+    await trackListStore.fetchLibrary()
     closeMenu()
 }
 
