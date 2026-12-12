@@ -69,8 +69,10 @@ export const usePlayerStore = defineStore('player', {
                 format: ['mp3'],  // the URL has no extension to guess it from
                 sprite: sprites,
                 html5: true,
+                // rate() до загрузки падает в howler: очередь применяет его к начальному звуку
+                // со спрайтом __default, которого нет в нашей карте спрайтов
+                rate: this._playbackRate,
             });
-            this._howler.rate(this._playbackRate);
 
             this._howler.on('load', () => {
                 console.log('Loaded');
@@ -414,7 +416,7 @@ export const usePlayerStore = defineStore('player', {
                 return
             }
 
-            this._howler.rate(rate);
+            if (this._howler.state() === 'loaded') this._howler.rate(rate);
             if (!once) {
                 this._playbackRate = rate
                 console.info(`setRatePlaybackRate: Playback rate set to ${rate}`);
@@ -427,7 +429,7 @@ export const usePlayerStore = defineStore('player', {
 
         restorePlaybackRate() {
             this.temporaryPlaybackRate = null;
-            this._howler?.rate(this._playbackRate);
+            if (this._howler?.state() === 'loaded') this._howler.rate(this._playbackRate);
             console.log('Restored playback rate to', this._playbackRate);
         }
     },
