@@ -69,8 +69,8 @@ export const usePlayerStore = defineStore('player', {
                 format: ['mp3'],  // the URL has no extension to guess it from
                 sprite: sprites,
                 html5: true,
-                // rate() до загрузки падает в howler: очередь применяет его к начальному звуку
-                // со спрайтом __default, которого нет в нашей карте спрайтов
+                // rate() before load crashes Howler: the queued call hits the initial sound,
+                // whose __default sprite is not in our sprite map
                 rate: this._playbackRate,
             });
 
