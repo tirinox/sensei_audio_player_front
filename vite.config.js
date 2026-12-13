@@ -56,7 +56,8 @@ export default defineConfig({
     server: {
         proxy: {
             // Django dev server: DEBUG=1 uv run python manage.py runserver 8411
-            '/api': process.env.API_PROXY || 'http://127.0.0.1:8411',
+            // keep the browser's Host: Django checks the Origin of writes (CSRF) against it
+            '/api': {target: process.env.API_PROXY || 'http://127.0.0.1:8411', changeOrigin: false},
         },
     },
     resolve: {

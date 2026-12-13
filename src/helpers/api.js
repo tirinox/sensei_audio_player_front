@@ -6,10 +6,18 @@ export class ApiError extends Error {
     }
 }
 
+function cookie(name) {
+    return document.cookie.split('; ').find(c => c.startsWith(name + '='))?.slice(name.length + 1);
+}
+
 export async function api(path, {method = 'GET', body} = {}) {
+    const headers = body === undefined ? {} : {'Content-Type': 'application/json'};
+    if (method !== 'GET') {
+        headers['X-CSRFToken'] = cookie('csrftoken') || '';  // Django sets it on /login and /me
+    }
     const response = await fetch(`/api${path}`, {
         method,
-        headers: body === undefined ? {} : {'Content-Type': 'application/json'},
+        headers,
         body: body === undefined ? undefined : JSON.stringify(body),
     });
     if (!response.ok) {
