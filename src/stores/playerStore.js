@@ -19,7 +19,9 @@ export const usePlayerStore = defineStore('player', {
         _repeatTimer: null,
         isLoadingTrack: false,
         isPlayingCurrent: false,
-        _playbackRate: +window.localStorage.getItem('playbackRate') || 1.0,
+        // Always 1 while the speed buttons are hidden (SPEED_CONTROL_ENABLED in PlayerView): a rate saved by
+        // the old buttons is ignored, else every short tap "restored" it and slowed the phrase down
+        _playbackRate: 1.0,
         temporaryPlaybackRate: null,
     }),
     actions: {
@@ -420,7 +422,6 @@ export const usePlayerStore = defineStore('player', {
             if (!once) {
                 this._playbackRate = rate
                 console.info(`setRatePlaybackRate: Playback rate set to ${rate}`);
-                window.localStorage.setItem('playbackRate', rate);
                 this.playCurrentPhrase()
             } else {
                 this.temporaryPlaybackRate = rate;
