@@ -50,6 +50,10 @@
                                 <div class="text-caption text-medium-emphasis mt-1">
                                     {{ formatMs(segment.draftStart) }}<br>{{ formatMs(segment.draftEnd) }}
                                 </div>
+                                <v-btn icon="mdi-content-cut" size="x-small" variant="text" class="mt-1"
+                                       :color="segment.cut ? 'error' : undefined"
+                                       :title="segment.cut ? 'Разрезать по красной линии' : 'Разрезать: отметить паузу'"
+                                       @click="split(segment, i)"/>
                                 <v-btn icon="mdi-delete-outline" size="x-small" variant="text" title="Удалить сегмент"
                                        class="mt-1" @click="deleteSegment(segment, i)"/>
                             </div>
@@ -60,10 +64,12 @@
                                                  :view-end="segment.end_ms + pad(segment)"
                                                  :min="track.segments[i - 1]?.draftEnd ?? 0"
                                                  :max="track.segments[i + 1]?.draftStart ?? trackEndMs"
-                                                 :playhead="playingId === segment.id ? playhead : null"/>
+                                                 :playhead="playingId === segment.id ? playhead : null"
+                                                 :cut="segment.cut" @cut="ms => segment.cut = pickCut(peaks, segment.start_ms, segment.end_ms, ms)"/>
                                 <div class="preview mb-1" v-html="render(segment.draft)"></div>
                                 <v-textarea v-model="segment.draft" rows="1" auto-grow density="compact" hide-details
                                             variant="outlined" class="jp" @keydown.meta.enter="save(segment)"
+                                            @click="rememberCaret(segment, $event)" @keyup="rememberCaret(segment, $event)"
                                             @keydown.ctrl.enter="save(segment)"/>
                                 <div v-if="segment.raw_text && segment.raw_text !== stripFurigana(segment.draft)"
                                      class="text-caption text-medium-emphasis mt-1" title="Исходная расшифровка">
@@ -126,6 +132,7 @@ import {useRoute, useRouter} from 'vue-router';
 import {api} from '@/helpers/api.js';
 import {extractFurigana, parenthesesToRuby, stripFurigana} from '@/helpers/Nihongo.js';
 import SegmentWaveform from '@/components/SegmentWaveform.vue';
+import {computePeaks, pickCut, splitText} from '@/helpers/waveform.js';
 
 const route = useRoute();
 const router = useRouter();
@@ -181,6 +188,8 @@ function selectTrack(keys) {
 }
 
 function resetDraft(s) {
+    s.cut = null;
+    s.caret = null;
     s.draft = s.text;
     s.draftStart = s.start_ms;
     s.draftEnd = s.end_ms;
@@ -257,6 +266,36 @@ async function mergeNext(segment, i) {
         notify('Склеено');
     } catch (e) {
         notify(`Не склеилось: ${e.message}`, 'error');
+    }
+}
+
+function rememberCaret(segment, event) {
+    segment.caret = event.target.selectionStart ?? null;
+}
+
+async function split(segment, i) {
+    if (dirty(segment)) {
+        notify('Сначала сохраните или отмените правки в этом сегменте', 'warning');
+        return;
+    }
+    if (!segment.cut) {
+        segment.cut = pickCut(peaks.value, segment.start_ms, segment.end_ms);
+        notify('Отметил самую длинную паузу. Поправьте кликом по волне, курсором в тексте задайте раздел и нажмите ✂ ещё раз', 'info');
+        return;
+    }
+    const {at, resume} = segment.cut;
+    const [first, second] = splitText(segment.text, segment.caret, (at - segment.start_ms) / (segment.end_ms - segment.start_ms));
+    if (!confirm(`Разрезать #${i + 1} на ${formatMs(at)}?\n\n1) ${stripFurigana(first) || '(пусто)'}\n2) ${stripFurigana(second) || '(пусто)'}\n\nТекст делится по курсору в поле.`)) {
+        return;
+    }
+    try {
+        stop();
+        applyTrack(await api(`/editor/segments/${segment.id}/split`, {
+            method: 'POST', body: {at_ms: at, resume_ms: resume, text_first: first, text_second: second},
+        }));
+        notify('Разрезано');
+    } catch (e) {
+        notify(`Не разрезалось: ${e.message}`, 'error');
     }
 }
 
@@ -370,23 +409,7 @@ const peaksEndMs = computed(() => peaks.value ? peaks.value.length * 10 : Infini
 
 async function loadPeaks(url) {
     peaks.value = null;
-    const data = await fetch(url).then(r => r.arrayBuffer());
-    const buffer = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(data);
-    const samples = buffer.getChannelData(0);
-    const bucket = Math.round(buffer.sampleRate / 100);
-    const result = new Float32Array(Math.ceil(samples.length / bucket));
-    let loudest = 0;
-    for (let i = 0; i < result.length; i++) {
-        let peak = 0;
-        for (let j = i * bucket, end = Math.min(j + bucket, samples.length); j < end; j++) {
-            peak = Math.max(peak, Math.abs(samples[j]));
-        }
-        result[i] = peak;
-        loudest = Math.max(loudest, peak);
-    }
-    if (loudest) {
-        result.forEach((v, i) => result[i] = v / loudest);
-    }
+    const result = await computePeaks(await fetch(url).then(r => r.arrayBuffer()));
     if (track.value?.audio_url === url) {
         peaks.value = result;
     }

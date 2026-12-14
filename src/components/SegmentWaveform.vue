@@ -4,8 +4,10 @@
 </template>
 
 <script setup>
-// The segment's piece of the track waveform; its start and end are dragged by the handles
+// The segment's piece of the track waveform; its start and end are dragged by the handles,
+// a click inside the segment picks where to cut it
 import {onMounted, onUnmounted, ref, watch} from 'vue';
+import {PEAK_MS} from '@/helpers/waveform.js';
 
 const props = defineProps({
     peaks: {type: Float32Array, default: null},  // max amplitude per PEAK_MS, 0..1
@@ -16,10 +18,9 @@ const props = defineProps({
     min: {type: Number, default: 0},  // the handles cannot leave min..max (the neighbours)
     max: {type: Number, default: Infinity},
     playhead: {type: Number, default: null},
+    cut: {type: Object, default: null},  // {at, resume}, ms
 });
-const emit = defineEmits(['update:start', 'update:end']);
-
-const PEAK_MS = 10;
+const emit = defineEmits(['update:start', 'update:end', 'cut']);
 const HANDLE_PX = 8;
 const MIN_LENGTH_MS = 100;
 
@@ -73,6 +74,17 @@ function draw() {
         ctx.fillRect(x - 4, height - 6, 8, 6);
     }
 
+    if (props.cut) {
+        // the dropped pause between the parts, and the cut line
+        const x = msToX(props.cut.at);
+        ctx.fillStyle = 'rgba(229, 57, 53, 0.15)';
+        ctx.fillRect(x, 0, msToX(props.cut.resume) - x, height);
+        ctx.fillStyle = '#e53935';
+        for (let y = 0; y < height; y += 6) {
+            ctx.fillRect(x - 1, y, 2, 3);
+        }
+    }
+
     if (props.playhead !== null) {
         ctx.fillStyle = '#e53935';
         ctx.fillRect(msToX(props.playhead), 0, 1, height);
@@ -90,12 +102,18 @@ function down(event) {
     dragging = handleAt(event.offsetX);
     if (dragging) {
         canvas.value.setPointerCapture(event.pointerId);
+        return;
+    }
+    const ms = xToMs(event.offsetX);
+    if (ms > props.start && ms < props.end) {
+        emit('cut', ms);
     }
 }
 
 function move(event) {
     if (!dragging) {
-        cursor.value = handleAt(event.offsetX) ? 'ew-resize' : 'default';
+        const ms = xToMs(event.offsetX);
+        cursor.value = handleAt(event.offsetX) ? 'ew-resize' : ms > props.start && ms < props.end ? 'crosshair' : 'default';
         return;
     }
     const ms = Math.round(xToMs(event.offsetX));
@@ -111,7 +129,7 @@ function up() {
     dragging = null;
 }
 
-watch(() => [props.peaks, props.start, props.end, props.viewStart, props.viewEnd, props.min, props.max, props.playhead], draw);
+watch(() => [props.peaks, props.start, props.end, props.viewStart, props.viewEnd, props.min, props.max, props.playhead, props.cut], draw);
 
 const resize = new ResizeObserver(draw);
 onMounted(() => resize.observe(canvas.value));
