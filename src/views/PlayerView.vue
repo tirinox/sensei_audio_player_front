@@ -174,6 +174,8 @@ const controlsEnabled = computed(() => {
 });
 
 const keyDownHandler = (event) => {
+    // keys in a window over the player (translation, grammar) are the window's
+    if (event.target instanceof HTMLElement && event.target.closest('.v-overlay')) return;
     // Пробел на кнопке обрабатывает сама кнопка через click.
     if (event.key === ' ' && event.target instanceof HTMLElement &&
         event.target.closest('button, input, textarea, select, [contenteditable="true"]')) return;

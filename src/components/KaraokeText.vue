@@ -19,7 +19,8 @@
             </v-btn>
 
             <v-btn
-                @click="translateDeeplButton"
+                @click="openHelp('translation')"
+                :disabled="!currentSegment?.text"
                 size="small"
                 variant="text"
                 class="pa-0"
@@ -28,12 +29,13 @@
             </v-btn>
 
             <v-btn
-                @click="chatGtpExplainGrammarButton"
+                @click="openHelp('grammar')"
+                :disabled="!currentSegment?.text"
                 density="comfortable"
                 variant="text"
                 class="pa-0"
             >
-                <v-icon>mdi-chat</v-icon>
+                <v-icon>mdi-school-outline</v-icon>
             </v-btn>
 
         </div>
@@ -43,12 +45,17 @@
         <p class="phrase-text mt-4 mb-2">
             <span :key="currentIndex" v-html="displayedPhrase"></span>
         </p>
+
+        <PhraseHelpDialog v-model="helpOpen" :kind="helpKind" :segment="helpSegment"
+                          :track-id="playerStore.currentTrack?.id"></PhraseHelpDialog>
     </div>
 </template>
 
 <script setup>
-import {ref, toRefs, watch} from 'vue';
+import {computed, ref, toRefs, watch} from 'vue';
 import {usePhrases} from "@/helpers/Phrases.js";
+import {usePlayerStore} from "@/stores/playerStore.js";
+import PhraseHelpDialog from "@/components/PhraseHelpDialog.vue";
 
 const textModesOrder = [
     "full",
@@ -110,28 +117,17 @@ const copyButton = () => {
         });
 }
 
-const translateDeeplButton = () => {
-    const phrase = extractTextWithMode('kanji', currentPhrase.value);
-    const deeplUrl = `https://www.deepl.com/translator#ja/ru/${encodeURIComponent(phrase)}`;
-    window.open(deeplUrl, '_blank');
-}
+// AI translation and grammar of the phrase in a window; the phrase is fixed when the window opens
+const playerStore = usePlayerStore();
+const currentSegment = computed(() => phrases.value[currentIndex.value - 1]);
+const helpOpen = ref(false);
+const helpKind = ref('translation');
+const helpSegment = ref(null);
 
-const chatGtpExplainGrammarButton = () => {
-    const phrase = extractTextWithMode('kanji', currentPhrase.value);
-    const ruPrompt = `Объясни грамматику следующей фразы на русском языке: "${phrase}"`;
-    const chatGptUrl = `https://chat.openai.com/?q=${encodeURIComponent(ruPrompt)}`;
-    // window.open(chatGptUrl, '_blank');
-
-    const win = window.open(); // open immediately to avoid popup blocker
-    win.location = chatGptUrl;
-
-    // Auto-close that tab after 1 second (optional)
-    setTimeout(() => {
-        try {
-            win.close();
-        } catch {
-        }
-    }, 1000);
+const openHelp = (kind) => {
+    helpKind.value = kind;
+    helpSegment.value = currentSegment.value;
+    helpOpen.value = true;
 }
 
 </script>

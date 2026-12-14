@@ -28,8 +28,9 @@ export const usePlayerStore = defineStore('player', {
         async fetchTrack(track) {
             try {
                 const t = await api(`/tracks/${track.id}`);
-                // segments: {start_ms, end_ms, text (with furigana), plain_text}; id = phrase number from 1
-                t.segments = t.segments.map((segment, i) => ({...segment, id: i + 1}));
+                // segments: {start_ms, end_ms, text (with furigana), plain_text}; id = phrase number from 1,
+                // segment_id = the server's id (AI translation and grammar)
+                t.segments = t.segments.map((segment, i) => ({...segment, segment_id: segment.id, id: i + 1}));
 
                 this.currentTrack = t;
                 console.info(`Track: ${t.title} contains ${t.segments.length} phrases`);
