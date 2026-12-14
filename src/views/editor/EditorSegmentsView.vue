@@ -54,12 +54,6 @@
                            @click="openMove"/>
                     <v-btn icon="mdi-delete-outline" size="small" variant="text" color="error" title="Удалить трек"
                            @click="deleteDialog = true"/>
-                    <v-spacer/>
-                    <v-btn-toggle v-model="mode" mandatory density="compact" variant="outlined" divided>
-                        <v-btn value="full" title="Фуригана">字＋あ</v-btn>
-                        <v-btn value="hiragana" title="Только хирагана">かな</v-btn>
-                        <v-btn value="kanji" title="Без чтений">漢字</v-btn>
-                    </v-btn-toggle>
                 </div>
 
                 <template v-for="(segment, i) in track.segments" :key="segment.id">
@@ -89,7 +83,17 @@
                                                  :max="track.segments[i + 1]?.draftStart ?? trackEndMs"
                                                  :playhead="playingId === segment.id ? playhead : null"
                                                  :cut="segment.cut" @cut="ms => segment.cut = pickCut(peaks, segment.start_ms, segment.end_ms, ms)"/>
-                                <div class="preview mb-1" v-html="render(segment.draft)"></div>
+                                <div class="d-flex align-start ga-1 mb-1">
+                                    <FuriganaText v-if="segment.mode === 'full'" v-model="segment.draft"
+                                                  class="preview flex-grow-1" @caret="c => segment.caret = c"/>
+                                    <div v-else class="preview flex-grow-1" v-html="render(segment.draft, segment.mode)"></div>
+                                    <v-btn size="x-small" variant="text" class="mode-btn" :title="MODES[segment.mode].title"
+                                           @click="nextMode(segment)">{{ MODES[segment.mode].label }}</v-btn>
+                                    <v-btn :icon="segment.showRaw ? 'mdi-eye-off-outline' : 'mdi-eye-outline'" size="x-small"
+                                           variant="text" :title="segment.showRaw ? 'Скрыть разметку' : 'Показать разметку'"
+                                           @click="segment.showRaw = !segment.showRaw"/>
+                                </div>
+                                <template v-if="segment.showRaw">
                                 <v-textarea v-model="segment.draft" rows="1" auto-grow density="compact" hide-details
                                             variant="outlined" class="jp" @keydown.meta.enter="save(segment)"
                                             @click="rememberCaret(segment, $event)" @keyup="rememberCaret(segment, $event)"
@@ -98,6 +102,7 @@
                                      class="text-caption text-medium-emphasis mt-1" title="Исходная расшифровка">
                                     raw: {{ segment.raw_text }}
                                 </div>
+                                </template>
                             </div>
                             <div class="d-flex flex-column ga-1">
                                 <v-btn icon="mdi-content-save" size="small" color="primary" title="Сохранить (⌘/Ctrl+Enter)"
@@ -157,6 +162,7 @@ import {useRoute, useRouter} from 'vue-router';
 import {api} from '@/helpers/api.js';
 import {extractFurigana, parenthesesToRuby, stripFurigana} from '@/helpers/Nihongo.js';
 import SegmentWaveform from '@/components/SegmentWaveform.vue';
+import FuriganaText from '@/components/FuriganaText.vue';
 import {computePeaks, pickCut, splitText} from '@/helpers/waveform.js';
 
 const route = useRoute();
@@ -165,8 +171,13 @@ const router = useRouter();
 const tree = ref([]);
 const opened = ref([]);
 const track = ref(null);
-const mode = ref(localStorage.getItem('editorTextMode') || 'full');
-watch(mode, value => localStorage.setItem('editorTextMode', value));
+// How each segment's text is shown; its own button switches it
+const MODES = {
+    full: {label: '字＋あ', title: 'Фуригана (клик по чтению — изменить)', next: 'hiragana'},
+    hiragana: {label: 'かな', title: 'Только хирагана', next: 'kanji'},
+    kanji: {label: '漢字', title: 'Без чтений', next: 'full'},
+};
+const nextMode = s => s.mode = MODES[s.mode].next;
 
 const activated = computed(() => route.query.track ? [Number(route.query.track)] : []);
 
@@ -261,16 +272,24 @@ function resetDraft(s) {
 const dirty = s => s.draft !== s.text || s.draftStart !== s.start_ms || s.draftEnd !== s.end_ms;
 
 function withDrafts(data) {
-    data.segments.forEach(resetDraft);
+    data.segments.forEach(s => {
+        resetDraft(s);
+        s.mode = 'full';
+        s.showRaw = false;
+    });
     return data;
 }
 
 // a new version of the track from the server; unsaved edits of the segments still there are kept
 function applyTrack(updated) {
-    const old = Object.fromEntries(track.value.segments.filter(dirty).map(s => [s.id, s]));
+    const old = Object.fromEntries(track.value.segments.map(s => [s.id, s]));
     withDrafts(updated).segments.forEach(s => {
-        if (old[s.id]) {
-            Object.assign(s, {draft: old[s.id].draft, draftStart: old[s.id].draftStart, draftEnd: old[s.id].draftEnd});
+        const was = old[s.id];
+        if (was) {
+            Object.assign(s, {mode: was.mode, showRaw: was.showRaw});
+        }
+        if (was && dirty(was)) {
+            Object.assign(s, {draft: was.draft, draftStart: was.draftStart, draftEnd: was.draftEnd});
         }
     });
     track.value = updated;
@@ -281,8 +300,8 @@ const trackEndMs = computed(() => track.value?.length ? track.value.length * 100
 // the waveform shows the saved segment and some of its surroundings
 const pad = s => Math.max(600, (s.end_ms - s.start_ms) * 0.25);
 
-function render(text) {
-    switch (mode.value) {
+function render(text, mode) {
+    switch (mode) {
         case 'hiragana':
             return extractFurigana(text);
         case 'kanji':
@@ -348,7 +367,7 @@ async function split(segment, i) {
     }
     const {at, resume} = segment.cut;
     const [first, second] = splitText(segment.text, segment.caret, (at - segment.start_ms) / (segment.end_ms - segment.start_ms));
-    if (!confirm(`Разрезать #${i + 1} на ${formatMs(at)}?\n\n1) ${stripFurigana(first) || '(пусто)'}\n2) ${stripFurigana(second) || '(пусто)'}\n\nТекст делится по курсору в поле.`)) {
+    if (!confirm(`Разрезать #${i + 1} на ${formatMs(at)}?\n\n1) ${stripFurigana(first) || '(пусто)'}\n2) ${stripFurigana(second) || '(пусто)'}\n\nТекст делится по месту последнего клика в тексте.`)) {
         return;
     }
     try {
@@ -538,6 +557,11 @@ onUnmounted(stop);
     font-size: 1.4em;
     line-height: 2;
     min-height: 2em;
+}
+
+.mode-btn {
+    min-width: 0;
+    padding: 0 6px;
 }
 
 .preview :deep(rt) {
