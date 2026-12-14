@@ -1,5 +1,5 @@
 <template>
-    <v-layout class="fill-height">
+    <v-layout class="editor-layout">
         <v-app-bar density="compact" elevation="1">
             <v-app-bar-title>Редактор</v-app-bar-title>
             <template v-if="user">
@@ -11,7 +11,7 @@
             </template>
         </v-app-bar>
 
-        <v-main>
+        <v-main class="editor-main">
             <router-view v-if="user"/>
 
             <v-container v-else-if="checked" class="login">
@@ -70,6 +70,17 @@ async function logout() {
 </script>
 
 <style scoped>
+/* the editor scrolls inside: the page itself never does, so the app bar stays */
+.editor-layout {
+    height: 100vh;
+    overflow: hidden;
+}
+
+.editor-main {
+    height: 100vh;
+    overflow-y: auto;
+}
+
 .login {
     max-width: 420px;
     margin-top: 10vh;

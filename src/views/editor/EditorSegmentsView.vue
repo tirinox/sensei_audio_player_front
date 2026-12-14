@@ -1,7 +1,28 @@
 <template>
-    <div class="d-flex fill-height">
+    <div class="d-flex editor-columns">
         <div class="tree">
-            <v-treeview
+            <div class="pa-2">
+                <v-text-field v-model="query" placeholder="Поиск: 会話, かいわ, kaiwa" prepend-inner-icon="mdi-magnify"
+                              density="compact" variant="outlined" hide-details clearable :loading="searching"/>
+            </div>
+
+            <v-list v-if="query?.trim()" density="compact" class="py-0">
+                <template v-for="found in results" :key="found.id">
+                    <v-list-item :active="found.id === Number(route.query.track)" @click="openFound(found.id)">
+                        <v-list-item-title>{{ found.title }}</v-list-item-title>
+                        <v-list-item-subtitle>
+                            {{ found.textbook }} / {{ found.chapter }}<template v-if="found.n_matches"> · фраз: {{ found.n_matches }}</template>
+                        </v-list-item-subtitle>
+                    </v-list-item>
+                    <v-list-item v-for="s in found.segments" :key="s.id" class="found-segment"
+                                 :active="s.id === Number(route.query.seg)" @click="openFound(found.id, s.id)">
+                        <span class="text-caption text-medium-emphasis mr-1">#{{ s.index }}</span>{{ stripFurigana(s.text) }}
+                    </v-list-item>
+                </template>
+                <div v-if="!results.length && !searching" class="pa-4 text-medium-emphasis text-center">Ничего не найдено</div>
+            </v-list>
+
+            <v-treeview v-else
                 :items="tree"
                 item-value="key"
                 item-title="title"
@@ -19,7 +40,8 @@
             </v-treeview>
         </div>
 
-        <div class="segments flex-grow-1 pa-4">
+        <div class="segments-column flex-grow-1">
+        <div class="segments pa-4">
             <div v-if="!track" class="text-medium-emphasis mt-8 text-center">Выберите трек слева</div>
 
             <template v-else>
@@ -41,7 +63,8 @@
                 </div>
 
                 <template v-for="(segment, i) in track.segments" :key="segment.id">
-                    <v-card variant="outlined" class="segment" :class="{playing: playingId === segment.id}">
+                    <v-card variant="outlined" class="segment" :id="`seg-${segment.id}`"
+                            :class="{playing: playingId === segment.id, target: segment.id === Number(route.query.seg)}">
                         <div class="d-flex align-start pa-2 ga-2">
                             <div class="side">
                                 <div class="text-caption text-medium-emphasis">#{{ i + 1 }}</div>
@@ -94,6 +117,8 @@
             </template>
         </div>
 
+        </div>
+
         <v-dialog v-model="moveDialog" max-width="520">
             <v-card title="Перенести трек">
                 <v-card-text>
@@ -127,7 +152,7 @@
 </template>
 
 <script setup>
-import {computed, onMounted, onUnmounted, ref, shallowRef, watch} from 'vue';
+import {computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch} from 'vue';
 import {useRoute, useRouter} from 'vue-router';
 import {api} from '@/helpers/api.js';
 import {extractFurigana, parenthesesToRuby, stripFurigana} from '@/helpers/Nihongo.js';
@@ -179,6 +204,44 @@ async function loadTree() {
         opened.value = [...new Set([...opened.value, `b${book.id}`, `c${chapter.id}`])];
     }
 }
+
+// Search by title and phrases on the server: kanji, kana or romaji
+const query = ref('');
+const results = ref([]);
+const searching = ref(false);
+let searchTimer = null;
+
+watch(query, q => {
+    clearTimeout(searchTimer);
+    if (!q?.trim()) {
+        results.value = [];
+        return;
+    }
+    searchTimer = setTimeout(async () => {
+        searching.value = true;
+        try {
+            const found = await api(`/editor/search?q=${encodeURIComponent(q.trim())}`);
+            if (q === query.value) {  // an older answer must not replace a newer one
+                results.value = found;
+            }
+        } catch (e) {
+            notify(`Поиск не удался: ${e.message}`, 'error');
+        } finally {
+            searching.value = false;
+        }
+    }, 250);
+});
+
+function openFound(trackId, segmentId) {
+    router.replace({query: segmentId ? {track: trackId, seg: segmentId} : {track: trackId}});
+}
+
+// a phrase found by the search: scroll to it once its track is shown
+watch(() => [route.query.seg, track.value?.id], async ([seg]) => {
+    await nextTick();
+    // after the auto-grow textareas settle: they change the heights right after the render
+    setTimeout(() => document.getElementById(`seg-${seg}`)?.scrollIntoView({block: 'center'}), 150);
+});
 
 function selectTrack(keys) {
     const id = keys.find(key => typeof key === 'number');
@@ -427,14 +490,20 @@ onUnmounted(stop);
 </script>
 
 <style scoped>
+/* the tree and the segments scroll each on its own */
+.editor-columns {
+    height: 100%;
+}
+
 .tree {
     width: 320px;
     flex-shrink: 0;
     overflow-y: auto;
     border-right: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-    height: calc(100vh - 48px);
-    position: sticky;
-    top: 48px;
+}
+
+.segments-column {
+    overflow-y: auto;
 }
 
 .segments {
@@ -443,6 +512,16 @@ onUnmounted(stop);
 
 .min-w-0 {
     min-width: 0;
+}
+
+.segment.target {
+    border-color: rgb(var(--v-theme-warning));
+    border-width: 2px;
+}
+
+.found-segment {
+    padding-left: 28px !important;
+    font-size: 0.9em;
 }
 
 .segment.playing {
