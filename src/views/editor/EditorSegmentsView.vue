@@ -28,6 +28,10 @@
                         <div class="text-caption text-medium-emphasis">{{ track.textbook }} / {{ track.chapter }}</div>
                         <div class="text-h6">{{ track.title }}</div>
                     </div>
+                    <v-btn icon="mdi-folder-move-outline" size="small" variant="text" title="Перенести в другую главу"
+                           @click="openMove"/>
+                    <v-btn icon="mdi-delete-outline" size="small" variant="text" color="error" title="Удалить трек"
+                           @click="deleteDialog = true"/>
                     <v-spacer/>
                     <v-btn-toggle v-model="mode" mandatory density="compact" variant="outlined" divided>
                         <v-btn value="full" title="Фуригана">字＋あ</v-btn>
@@ -44,10 +48,19 @@
                                 <v-btn :icon="playingId === segment.id ? 'mdi-stop' : 'mdi-play'" size="small" variant="tonal"
                                        @click="togglePlay(segment)"/>
                                 <div class="text-caption text-medium-emphasis mt-1">
-                                    {{ formatMs(segment.start_ms) }}<br>{{ formatMs(segment.end_ms) }}
+                                    {{ formatMs(segment.draftStart) }}<br>{{ formatMs(segment.draftEnd) }}
                                 </div>
+                                <v-btn icon="mdi-delete-outline" size="x-small" variant="text" title="Удалить сегмент"
+                                       class="mt-1" @click="deleteSegment(segment, i)"/>
                             </div>
-                            <div class="flex-grow-1">
+                            <div class="flex-grow-1 min-w-0">
+                                <SegmentWaveform :peaks="peaks" class="mb-1"
+                                                 v-model:start="segment.draftStart" v-model:end="segment.draftEnd"
+                                                 :view-start="Math.max(0, segment.start_ms - pad(segment))"
+                                                 :view-end="segment.end_ms + pad(segment)"
+                                                 :min="track.segments[i - 1]?.draftEnd ?? 0"
+                                                 :max="track.segments[i + 1]?.draftStart ?? trackEndMs"
+                                                 :playhead="playingId === segment.id ? playhead : null"/>
                                 <div class="preview mb-1" v-html="render(segment.draft)"></div>
                                 <v-textarea v-model="segment.draft" rows="1" auto-grow density="compact" hide-details
                                             variant="outlined" class="jp" @keydown.meta.enter="save(segment)"
@@ -57,8 +70,12 @@
                                     raw: {{ segment.raw_text }}
                                 </div>
                             </div>
-                            <v-btn icon="mdi-content-save" size="small" color="primary" title="Сохранить (⌘/Ctrl+Enter)"
-                                   :disabled="segment.draft === segment.text" :loading="segment.saving" @click="save(segment)"/>
+                            <div class="d-flex flex-column ga-1">
+                                <v-btn icon="mdi-content-save" size="small" color="primary" title="Сохранить (⌘/Ctrl+Enter)"
+                                       :disabled="!dirty(segment)" :loading="segment.saving" @click="save(segment)"/>
+                                <v-btn v-if="dirty(segment)" icon="mdi-undo" size="small" variant="text" title="Отменить правки"
+                                       @click="resetDraft(segment)"/>
+                            </div>
                         </div>
                     </v-card>
 
@@ -71,15 +88,44 @@
             </template>
         </div>
 
+        <v-dialog v-model="moveDialog" max-width="520">
+            <v-card title="Перенести трек">
+                <v-card-text>
+                    <div class="mb-3 text-medium-emphasis">Сейчас: {{ track?.textbook }} / {{ track?.chapter }}</div>
+                    <v-autocomplete v-model="moveTo" :items="chapterItems" label="Куда: учебник / глава" autofocus/>
+                </v-card-text>
+                <v-card-actions>
+                    <v-spacer/>
+                    <v-btn @click="moveDialog = false">Отмена</v-btn>
+                    <v-btn color="primary" :disabled="!moveTo || moveTo === track?.chapter_id" @click="moveTrack">Перенести</v-btn>
+                </v-card-actions>
+            </v-card>
+        </v-dialog>
+
+        <v-dialog v-model="deleteDialog" max-width="520">
+            <v-card v-if="track" title="Удалить трек?">
+                <v-card-text>
+                    «{{ track.title }}» ({{ track.textbook }} / {{ track.chapter }}), сегментов: {{ track.segments.length }}.
+                    Трек пропадёт у учеников и из редактора, вернуть его можно будет только вручную.
+                </v-card-text>
+                <v-card-actions>
+                    <v-spacer/>
+                    <v-btn @click="deleteDialog = false">Отмена</v-btn>
+                    <v-btn color="error" variant="flat" @click="deleteTrack">Удалить</v-btn>
+                </v-card-actions>
+            </v-card>
+        </v-dialog>
+
         <v-snackbar v-model="snackbar" :color="snackbarColor" timeout="3000">{{ snackbarText }}</v-snackbar>
     </div>
 </template>
 
 <script setup>
-import {computed, onMounted, onUnmounted, ref, watch} from 'vue';
+import {computed, onMounted, onUnmounted, ref, shallowRef, watch} from 'vue';
 import {useRoute, useRouter} from 'vue-router';
 import {api} from '@/helpers/api.js';
 import {extractFurigana, parenthesesToRuby, stripFurigana} from '@/helpers/Nihongo.js';
+import SegmentWaveform from '@/components/SegmentWaveform.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -102,10 +148,17 @@ function notify(text, color = 'success') {
     snackbar.value = true;
 }
 
-onMounted(async () => {
-    const textbooks = await api('/editor/tree');
+const textbooks = ref([]);
+const chapterItems = computed(() => textbooks.value.flatMap(book =>
+    book.chapters.map(chapter => ({value: chapter.id, title: `${book.title} / ${chapter.title}`}))));
+
+onMounted(loadTree);
+
+async function loadTree() {
+    textbooks.value = await api('/editor/tree');
+    const trackId = Number(route.query.track);
     // tracks keep their numeric id as the key; textbooks and chapters get prefixed keys so they never clash
-    tree.value = textbooks.map(book => ({
+    tree.value = textbooks.value.map(book => ({
         key: `b${book.id}`, title: book.title,
         children: book.chapters.map(chapter => ({
             key: `c${chapter.id}`, title: chapter.title,
@@ -113,10 +166,12 @@ onMounted(async () => {
         })),
     }));
     // on reload, unfold the tree down to the open track
-    const book = textbooks.find(b => b.chapters.some(c => c.tracks.some(t => t.id === Number(route.query.track))));
-    const chapter = book?.chapters.find(c => c.tracks.some(t => t.id === Number(route.query.track)));
-    opened.value = chapter ? [`b${book.id}`, `c${chapter.id}`] : [];
-});
+    const book = textbooks.value.find(b => b.chapters.some(c => c.tracks.some(t => t.id === trackId)));
+    const chapter = book?.chapters.find(c => c.tracks.some(t => t.id === trackId));
+    if (chapter) {
+        opened.value = [...new Set([...opened.value, `b${book.id}`, `c${chapter.id}`])];
+    }
+}
 
 function selectTrack(keys) {
     const id = keys.find(key => typeof key === 'number');
@@ -125,10 +180,34 @@ function selectTrack(keys) {
     }
 }
 
+function resetDraft(s) {
+    s.draft = s.text;
+    s.draftStart = s.start_ms;
+    s.draftEnd = s.end_ms;
+}
+
+const dirty = s => s.draft !== s.text || s.draftStart !== s.start_ms || s.draftEnd !== s.end_ms;
+
 function withDrafts(data) {
-    data.segments.forEach(s => s.draft = s.text);
+    data.segments.forEach(resetDraft);
     return data;
 }
+
+// a new version of the track from the server; unsaved edits of the segments still there are kept
+function applyTrack(updated) {
+    const old = Object.fromEntries(track.value.segments.filter(dirty).map(s => [s.id, s]));
+    withDrafts(updated).segments.forEach(s => {
+        if (old[s.id]) {
+            Object.assign(s, {draft: old[s.id].draft, draftStart: old[s.id].draftStart, draftEnd: old[s.id].draftEnd});
+        }
+    });
+    track.value = updated;
+    updateTreeCount(updated.id, updated.segments.length);
+}
+
+const trackEndMs = computed(() => track.value?.length ? track.value.length * 1000 : peaksEndMs.value);
+// the waveform shows the saved segment and some of its surroundings
+const pad = s => Math.max(600, (s.end_ms - s.start_ms) * 0.25);
 
 function render(text) {
     switch (mode.value) {
@@ -147,16 +226,18 @@ function formatMs(ms) {
 }
 
 async function save(segment) {
-    if (segment.draft === segment.text) {
+    if (!dirty(segment)) {
         return;
     }
     segment.saving = true;
     try {
-        const saved = await api(`/editor/segments/${segment.id}`, {method: 'PATCH', body: {text: segment.draft}});
-        segment.text = segment.draft = saved.text;
+        const body = {text: segment.draft, start_ms: segment.draftStart, end_ms: segment.draftEnd};
+        const saved = await api(`/editor/segments/${segment.id}`, {method: 'PATCH', body});
+        Object.assign(segment, {text: saved.text, start_ms: saved.start_ms, end_ms: saved.end_ms});
+        resetDraft(segment);
         notify('Сохранено');
     } catch (e) {
-        notify(`Не сохранилось: ${e.message}`, 'error');
+        notify(e.status === 400 ? 'Сегмент заходит на соседний: сначала сохраните соседа' : `Не сохранилось: ${e.message}`, 'error');
     } finally {
         segment.saving = false;
     }
@@ -164,7 +245,7 @@ async function save(segment) {
 
 async function mergeNext(segment, i) {
     const next = track.value.segments[i + 1];
-    if ([segment, next].some(s => s.draft !== s.text)) {
+    if ([segment, next].some(dirty)) {
         notify('Сначала сохраните или отмените правки в этих сегментах', 'warning');
         return;
     }
@@ -172,15 +253,57 @@ async function mergeNext(segment, i) {
         return;
     }
     try {
-        const updated = withDrafts(await api(`/editor/segments/${segment.id}/merge-next`, {method: 'POST'}));
-        // keep unsaved edits of the other segments
-        const drafts = Object.fromEntries(track.value.segments.filter(s => s.draft !== s.text).map(s => [s.id, s.draft]));
-        updated.segments.forEach(s => s.draft = drafts[s.id] ?? s.text);
-        track.value = updated;
-        updateTreeCount(updated.id, updated.segments.length);
+        applyTrack(await api(`/editor/segments/${segment.id}/merge-next`, {method: 'POST'}));
         notify('Склеено');
     } catch (e) {
         notify(`Не склеилось: ${e.message}`, 'error');
+    }
+}
+
+async function deleteSegment(segment, i) {
+    if (!confirm(`Удалить сегмент #${i + 1}?\n\n${stripFurigana(segment.text)}`)) {
+        return;
+    }
+    try {
+        stop();
+        applyTrack(await api(`/editor/segments/${segment.id}`, {method: 'DELETE'}));
+        notify('Сегмент удалён');
+    } catch (e) {
+        notify(`Не удалилось: ${e.message}`, 'error');
+    }
+}
+
+const moveDialog = ref(false);
+const moveTo = ref(null);
+const deleteDialog = ref(false);
+
+function openMove() {
+    moveTo.value = null;
+    moveDialog.value = true;
+}
+
+async function moveTrack() {
+    try {
+        const moved = await api(`/editor/tracks/${track.value.id}`, {method: 'PATCH', body: {chapter_id: moveTo.value}});
+        Object.assign(track.value, {textbook: moved.textbook, chapter: moved.chapter, chapter_id: moved.chapter_id});
+        moveDialog.value = false;
+        await loadTree();
+        notify(`Перенесено в ${moved.textbook} / ${moved.chapter}`);
+    } catch (e) {
+        notify(`Не перенеслось: ${e.message}`, 'error');
+    }
+}
+
+async function deleteTrack() {
+    try {
+        stop();
+        await api(`/editor/tracks/${track.value.id}`, {method: 'DELETE'});
+        deleteDialog.value = false;
+        notify(`Трек «${track.value.title}» удалён`);
+        await router.replace({query: {}});
+        await loadTree();
+    } catch (e) {
+        notify(`Не удалилось: ${e.message}`, 'error');
     }
 }
 
@@ -198,18 +321,25 @@ function updateTreeCount(trackId, count) {
 // Playing one segment: seek to its start, stop at its end
 const audio = new Audio();
 const playingId = ref(null);
+const playhead = ref(null);
 let stopAt = 0;
 
-audio.addEventListener('timeupdate', () => {
-    // ponytail: timeupdate fires ~4 times a second, so it may overrun the end by up to ~250 ms
-    if (playingId.value && audio.currentTime * 1000 >= stopAt) {
-        stop();
+function tick() {
+    if (!playingId.value) {
+        return;
     }
-});
+    playhead.value = audio.currentTime * 1000;
+    if (playhead.value >= stopAt) {
+        stop();
+    } else {
+        requestAnimationFrame(tick);
+    }
+}
 
 function stop() {
     audio.pause();
     playingId.value = null;
+    playhead.value = null;
 }
 
 async function togglePlay(segment) {
@@ -221,19 +351,53 @@ async function togglePlay(segment) {
     if (audio.src !== url) {
         audio.src = url;
     }
-    audio.currentTime = segment.start_ms / 1000;
-    stopAt = segment.end_ms;
+    audio.currentTime = segment.draftStart / 1000;
+    stopAt = segment.draftEnd;
     playingId.value = segment.id;
-    await audio.play().catch(e => {
+    try {
+        await audio.play();
+        requestAnimationFrame(tick);
+    } catch (e) {
         playingId.value = null;
         notify(`Аудио не играет: ${e.message}`, 'error');
-    });
+    }
 }
 
 // after the audio setup: the immediate watch calls stop()
+// The waveform of the whole track: the max amplitude per 10 ms, decoded in the browser
+const peaks = shallowRef(null);
+const peaksEndMs = computed(() => peaks.value ? peaks.value.length * 10 : Infinity);
+
+async function loadPeaks(url) {
+    peaks.value = null;
+    const data = await fetch(url).then(r => r.arrayBuffer());
+    const buffer = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(data);
+    const samples = buffer.getChannelData(0);
+    const bucket = Math.round(buffer.sampleRate / 100);
+    const result = new Float32Array(Math.ceil(samples.length / bucket));
+    let loudest = 0;
+    for (let i = 0; i < result.length; i++) {
+        let peak = 0;
+        for (let j = i * bucket, end = Math.min(j + bucket, samples.length); j < end; j++) {
+            peak = Math.max(peak, Math.abs(samples[j]));
+        }
+        result[i] = peak;
+        loudest = Math.max(loudest, peak);
+    }
+    if (loudest) {
+        result.forEach((v, i) => result[i] = v / loudest);
+    }
+    if (track.value?.audio_url === url) {
+        peaks.value = result;
+    }
+}
+
 watch(() => route.query.track, async id => {
     stop();
     track.value = id ? withDrafts(await api(`/editor/tracks/${id}`)) : null;
+    if (track.value) {
+        loadPeaks(track.value.audio_url).catch(e => notify(`Нет вейвформы: ${e.message}`, 'warning'));
+    }
 }, {immediate: true});
 
 onUnmounted(stop);
@@ -252,6 +416,10 @@ onUnmounted(stop);
 
 .segments {
     max-width: 900px;
+}
+
+.min-w-0 {
+    min-width: 0;
 }
 
 .segment.playing {
