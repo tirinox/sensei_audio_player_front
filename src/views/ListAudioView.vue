@@ -2,8 +2,9 @@
     <v-container>
         <v-text-field
             v-model="trackListStore.searchQuery"
-            label="Поиск по записям..."
+            label="Поиск: название, фраза, кана или ромадзи"
             append-icon="mdi-magnify"
+            :loading="trackListStore.isSearching"
             clearable
             hide-details
             class="mb-2"
@@ -28,7 +29,26 @@
                     <v-list-subheader class="text-h6 textbook-header">{{ textbook.title }}</v-list-subheader>
                     <template v-for="chapter in textbook.chapters" :key="`c${chapter.id}`">
                         <v-list-subheader>{{ chapter.title }}</v-list-subheader>
-                        <TrackItem v-for="track in chapter.tracks" :key="track.id" :track="track"/>
+                        <template v-for="track in chapter.tracks" :key="track.id">
+                            <TrackItem :track="track"/>
+                            <!-- phrases found in it: a click plays the track from that phrase -->
+                            <v-list-item
+                                v-for="segment in track.found?.segments"
+                                :key="`s${segment.id}`"
+                                density="compact"
+                                class="found-phrase"
+                                @click="trackListStore.selectTrack(track, segment.index)"
+                            >
+                                <span class="text-medium-emphasis mr-2">#{{ segment.index }}</span>{{ stripFurigana(segment.text) }}
+                            </v-list-item>
+                            <v-list-item
+                                v-if="track.found && track.found.n_matches > track.found.segments.length"
+                                density="compact"
+                                class="found-phrase text-medium-emphasis"
+                            >
+                                и ещё {{ track.found.n_matches - track.found.segments.length }}
+                            </v-list-item>
+                        </template>
                     </template>
                 </template>
 
@@ -101,6 +121,8 @@
 </template>
 
 <script setup>
+import {watch} from "vue";
+import {stripFurigana} from "@/helpers/Nihongo.js";
 import {useAccess} from "@/stores/protectionStore.js";
 import {FAVORITES_TAB, useTrackListStore} from "@/stores/trackListStore.js";
 import TrackItem from "@/components/TrackItem.vue";
@@ -111,6 +133,8 @@ const trackListStore = useTrackListStore();
 // tracks of the chapter listened at least once
 const listened = (chapter) => chapter.tracks.filter(t => t.listenCount > 0).length;
 
+watch(() => trackListStore.query, () => trackListStore.search(), {immediate: true});
+
 const pullToRefresh = async ({done}) => {
     accessStore.loadOnStart().then(() => done());
 };
@@ -119,6 +143,11 @@ const pullToRefresh = async ({done}) => {
 <style>
 .textbook-header {
     font-weight: 600;
+}
+
+.found-phrase {
+    padding-inline-start: 72px !important;
+    min-height: 32px !important;
 }
 
 .chapter-tracks .v-expansion-panel-text__wrapper {

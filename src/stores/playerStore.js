@@ -40,7 +40,8 @@ export const usePlayerStore = defineStore('player', {
             }
         },
 
-        async selectTrack(track) {
+        // phraseIndex: the phrase (from 1) to start with, e.g. one found by the search
+        async selectTrack(track, phraseIndex = 1) {
             this.isLoadingTrack = true;
             this.clearRepeatTimer();
             this.clearPhraseProgressTracking(true);
@@ -52,7 +53,7 @@ export const usePlayerStore = defineStore('player', {
                 return;
             }
 
-            this.currentPhraseIndex = 1;
+            this.currentPhraseIndex = Math.min(Math.max(phraseIndex, 1), tr.segments.length || 1);
             this.isPlaying = false;
             if (this._howler) {
                 this._howler.unload();

@@ -7,6 +7,7 @@ import {api} from "@/helpers/api.js";
 
 const TAB_KEY = 'libraryTab';
 export const FAVORITES_TAB = 'favorites';
+let searchTimer = null;
 
 function matchesQuery(track, query) {
     return [track.title, track.chapterTitle, track.textbookTitle, track.digest]
@@ -16,6 +17,8 @@ function matchesQuery(track, query) {
 export const useTrackListStore = defineStore('trackList', {
     state: () => ({
         searchQuery: '',
+        found: {query: '', tracks: {}},  // the server's search: track id -> {segments: [{index, text}], n_matches}
+        isSearching: false,
         library: [],  // textbooks -> chapters -> tracks, as /api/library returns them
         isLoadingPlaylist: false,
         tab: localStorage.getItem(TAB_KEY) || '',  // FAVORITES_TAB or a textbook id
@@ -41,15 +44,38 @@ export const useTrackListStore = defineStore('trackList', {
             }
         },
 
-        async selectTrack(track) {
+        async selectTrack(track, phraseIndex = 1) {
             if (!track?.id) {
                 console.warn("Invalid track selected:", track);
                 return;
             }
 
             const playerStore = usePlayerStore();
-            await playerStore.selectTrack(track);
+            await playerStore.selectTrack(track, phraseIndex);
             router.push('/player');
+        },
+
+        // Titles and phrases on the server: kanji, kana or romaji ("kaiwa" finds 会話)
+        search() {
+            clearTimeout(searchTimer);
+            const query = this.query;
+            if (!query) {
+                this.isSearching = false;
+                return;
+            }
+            searchTimer = setTimeout(async () => {
+                this.isSearching = true;
+                try {
+                    const tracks = await api(`/search?q=${encodeURIComponent(query)}`);
+                    if (query === this.query) {  // an older answer must not replace a newer one
+                        this.found = {query, tracks: Object.fromEntries(tracks.map(t => [t.id, t]))};
+                    }
+                } catch (error) {
+                    console.error('Search failed:', error);
+                } finally {
+                    if (query === this.query) this.isSearching = false;
+                }
+            }, 250);
         },
 
         setTab(tab) {
@@ -111,13 +137,17 @@ export const useTrackListStore = defineStore('trackList', {
             return (this.searchQuery || '').trim().toLowerCase();
         },
 
-        // The library filtered by the search; empty chapters and textbooks are dropped
+        // The library filtered by the search (the server's answer plus a plain match of titles here, so
+        // chapter names count too); found phrases go with their track; empty chapters and textbooks are dropped
         libraryFiltered() {
+            const found = this.found.query === this.query ? this.found.tracks : {};
             return this.libraryDecorated.map(textbook => ({
                 ...textbook,
                 chapters: textbook.chapters.map(chapter => ({
                     ...chapter,
-                    tracks: chapter.tracks.filter(track => !this.query || matchesQuery(track, this.query)),
+                    tracks: chapter.tracks
+                        .filter(track => !this.query || found[track.id] || matchesQuery(track, this.query))
+                        .map(track => ({...track, found: found[track.id]})),
                 })).filter(chapter => chapter.tracks.length > 0),
             })).filter(textbook => textbook.chapters.length > 0);
         },
