@@ -22,7 +22,7 @@ const accessStore = useAccess();
 
 <template>
     <v-app>
-        <v-app-bar app elevation="1" class="appbar" v-if="!accessStore.isLoading && accessStore.accessGranted">
+        <v-app-bar app elevation="1" class="appbar" v-if="!accessStore.isLoading && accessStore.accessGranted && !route.path.startsWith('/editor')">
             <component :is="appBarComponent"/>
         </v-app-bar>
 

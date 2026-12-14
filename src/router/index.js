@@ -21,7 +21,16 @@ const router = createRouter({
             path: '/player',
             name: 'player',
             component: PlayerView
-        }
+        },
+        {
+            // the teacher's editor: own login (Django staff user), loaded only when opened
+            path: '/editor',
+            component: () => import('../views/editor/EditorView.vue'),
+            children: [
+                {path: '', name: 'editor-segments', component: () => import('../views/editor/EditorSegmentsView.vue')},
+                {path: 'students', name: 'editor-students', component: () => import('../views/editor/EditorStudentsView.vue')},
+            ],
+        },
     ]
 })
 
@@ -29,7 +38,7 @@ const router = createRouter({
 router.beforeEach((to, from, next) => {
     const accessStore = useAccess()
 
-    if (accessStore.isLoading && to.name !== 'login') {
+    if (accessStore.isLoading && to.name !== 'login' && !to.path.startsWith('/editor')) {
         next({name: 'login'})
     } else {
         next()
