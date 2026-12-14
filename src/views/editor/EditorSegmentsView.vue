@@ -1,9 +1,11 @@
 <template>
     <div class="d-flex editor-columns">
         <div class="tree">
-            <div class="pa-2">
+            <div class="pa-2 d-flex ga-1 align-center">
                 <v-text-field v-model="query" placeholder="Поиск: 会話, かいわ, kaiwa" prepend-inner-icon="mdi-magnify"
                               density="compact" variant="outlined" hide-details clearable :loading="searching"/>
+                <v-btn icon="mdi-upload" variant="tonal" color="primary" size="small" title="Загрузить записи"
+                       @click="uploadOpen = true"/>
             </div>
 
             <v-list v-if="query?.trim()" density="compact" class="py-0">
@@ -35,7 +37,13 @@
                 @update:activated="selectTrack"
             >
                 <template #append="{item}">
-                    <span v-if="item.n_segments !== undefined" class="text-caption text-medium-emphasis">{{ item.n_segments }}</span>
+                    <v-progress-circular v-if="item.status === 'processing'" indeterminate size="14" width="2"
+                                         color="primary" title="Обрабатывается"/>
+                    <v-icon v-else-if="item.status === 'failed'" icon="mdi-alert-circle" color="error" size="small"
+                            title="Обработка не удалась"/>
+                    <v-icon v-else-if="item.status === 'draft'" icon="mdi-pencil-outline" color="warning" size="small"
+                            title="Черновик: ученики не видят"/>
+                    <span v-else-if="item.n_segments !== undefined" class="text-caption text-medium-emphasis">{{ item.n_segments }}</span>
                 </template>
             </v-treeview>
         </div>
@@ -54,7 +62,36 @@
                            @click="openMove"/>
                     <v-btn icon="mdi-delete-outline" size="small" variant="text" color="error" title="Удалить трек"
                            @click="deleteDialog = true"/>
+                    <v-spacer/>
+                    <v-menu v-if="track.status !== 'processing'" location="bottom end">
+                        <template #activator="{props}">
+                            <v-btn v-bind="props" icon="mdi-dots-vertical" size="small" variant="text" title="Ещё"/>
+                        </template>
+                        <v-list density="compact">
+                            <v-list-item v-if="track.status === 'published'" prepend-icon="mdi-eye-off-outline"
+                                         title="Снять с публикации" @click="setStatus('draft')"/>
+                            <v-list-item prepend-icon="mdi-refresh" title="Обработать заново с нарезки"
+                                         :disabled="!track.length" @click="reprocess('split')"/>
+                        </v-list>
+                    </v-menu>
                 </div>
+
+                <v-alert v-if="track.status !== 'published'" class="mb-4" density="compact" variant="tonal"
+                         :type="{processing: 'info', failed: 'error', draft: 'warning'}[track.status]">
+                    <div class="d-flex align-center ga-2 flex-wrap">
+                        <span v-if="track.status === 'processing'">Обработка: {{ STEP_LABELS[track.step] }}…</span>
+                        <span v-else-if="track.status === 'failed'">Обработка остановилась на шаге «{{ STEP_LABELS[track.step] }}»</span>
+                        <span v-else>Черновик: ученики его не видят. Проверьте фразы и опубликуйте.</span>
+                        <v-spacer/>
+                        <v-btn v-if="track.status === 'failed'" size="small" variant="flat" color="error"
+                               prepend-icon="mdi-refresh" @click="reprocess(track.step)">Повторить</v-btn>
+                        <v-btn v-if="track.status === 'draft'" size="small" variant="flat" color="success"
+                               prepend-icon="mdi-check" @click="setStatus('published')">Опубликовать</v-btn>
+                        <v-btn size="small" variant="text" @click="showLog = !showLog">{{ showLog ? 'Скрыть лог' : 'Лог' }}</v-btn>
+                    </div>
+                    <v-progress-linear v-if="track.status === 'processing'" indeterminate class="mt-2"/>
+                    <pre v-if="showLog || track.status === 'failed'" class="log mt-2">{{ track.log }}</pre>
+                </v-alert>
 
                 <template v-for="(segment, i) in track.segments" :key="segment.id">
                     <v-card variant="outlined" class="segment" :id="`seg-${segment.id}`"
@@ -182,6 +219,9 @@
             </v-card>
         </v-dialog>
 
+        <UploadDialog v-model="uploadOpen" :textbooks="textbooks" :chapter="track?.chapter_id ?? null"
+                      @uploaded="onUploaded"/>
+
         <v-snackbar v-model="snackbar" :color="snackbarColor" timeout="3000">{{ snackbarText }}</v-snackbar>
     </div>
 </template>
@@ -193,6 +233,7 @@ import {api} from '@/helpers/api.js';
 import {extractFurigana, parenthesesToRuby, stripFurigana} from '@/helpers/Nihongo.js';
 import SegmentWaveform from '@/components/SegmentWaveform.vue';
 import FuriganaText from '@/components/FuriganaText.vue';
+import UploadDialog from '@/components/UploadDialog.vue';
 import {computePeaks, pickCut, splitText} from '@/helpers/waveform.js';
 
 const route = useRoute();
@@ -234,7 +275,7 @@ async function loadTree() {
         key: `b${book.id}`, title: book.title,
         children: book.chapters.map(chapter => ({
             key: `c${chapter.id}`, title: chapter.title,
-            children: chapter.tracks.map(t => ({key: t.id, title: t.title, n_segments: t.n_segments})),
+            children: chapter.tracks.map(t => ({key: t.id, title: t.title, n_segments: t.n_segments, status: t.status})),
         })),
     }));
     // on reload, unfold the tree down to the open track
@@ -525,18 +566,82 @@ async function loadPeaks(url) {
     }
 }
 
-watch(() => route.query.track, async id => {
+async function openTrack(id) {
     stop();
     track.value = id ? withDrafts(await api(`/editor/tracks/${id}`)) : null;
-    if (track.value) {
+    if (track.value?.length) {  // has audio: converted
         loadPeaks(track.value.audio_url).catch(e => notify(`Нет вейвформы: ${e.message}`, 'warning'));
     }
-}, {immediate: true});
+}
 
-onUnmounted(stop);
+watch(() => route.query.track, openTrack, {immediate: true});
+
+// Processing: its progress comes by polling
+const STEP_LABELS = {convert: 'конвертация', split: 'нарезка', transcribe: 'распознавание', correct: 'коррекция', furigana: 'фуригана'};
+const showLog = ref(false);
+const uploadOpen = ref(false);
+let ticks = 0;
+
+const poll = setInterval(async () => {
+    ticks++;
+    if (track.value?.status === 'processing') {
+        const fresh = await api(`/editor/tracks/${track.value.id}`).catch(() => null);
+        if (fresh && fresh.status !== 'processing') {
+            await openTrack(fresh.id);  // done (or failed): the segments are new
+            await loadTree();
+        } else if (fresh) {
+            Object.assign(track.value, {step: fresh.step, log: fresh.log, length: fresh.length});
+        }
+    } else if (ticks % 3 === 0 && tree.value.some(b => b.children.some(c => c.children.some(t => t.status === 'processing')))) {
+        await loadTree();  // other tracks in processing
+    }
+}, 2000);
+
+async function onUploaded(created) {
+    await loadTree();
+    await router.replace({query: {track: created[0].id}});
+    notify(`Загружено: ${created.length}. Обработка идёт на сервере`);
+}
+
+async function setStatus(status) {
+    try {
+        const updated = await api(`/editor/tracks/${track.value.id}`, {method: 'PATCH', body: {status}});
+        track.value.status = updated.status;
+        await loadTree();
+        notify(status === 'published' ? 'Опубликовано: ученики видят трек' : 'Снято с публикации');
+    } catch (e) {
+        notify(`Не получилось: ${e.message}`, 'error');
+    }
+}
+
+async function reprocess(step) {
+    if (step === 'split' && !confirm('Нарезать трек заново? Все фразы и правки в них будут заменены новой обработкой.')) {
+        return;
+    }
+    try {
+        stop();
+        const updated = await api(`/editor/tracks/${track.value.id}/process`, {method: 'POST', body: {step}});
+        Object.assign(track.value, {status: updated.status, step: updated.step, log: updated.log});
+        await loadTree();
+    } catch (e) {
+        notify(`Не запустилось: ${e.message}`, 'error');
+    }
+}
+
+onUnmounted(() => {
+    stop();
+    clearInterval(poll);
+});
 </script>
 
 <style scoped>
+.log {
+    white-space: pre-wrap;
+    font-size: 0.75em;
+    max-height: 240px;
+    overflow-y: auto;
+}
+
 /* the tree and the segments scroll each on its own */
 .editor-columns {
     height: 100%;

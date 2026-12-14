@@ -26,6 +26,19 @@ export async function api(path, {method = 'GET', body} = {}) {
     return response.json();
 }
 
+// Raw bytes (a piece of a file) to the API, with the CSRF token
+export async function apiUpload(path, blob) {
+    const response = await fetch(`/api${path}`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/octet-stream', 'X-CSRFToken': cookie('csrftoken') || ''},
+        body: blob,
+    });
+    if (!response.ok) {
+        throw new ApiError(response.status, `POST ${path}: ${response.status}`);
+    }
+    return response.json();
+}
+
 export function normalizeCode(code = '') {
     return code.trim().toUpperCase();
 }
