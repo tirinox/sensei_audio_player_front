@@ -58,65 +58,95 @@
 
                 <template v-for="(segment, i) in track.segments" :key="segment.id">
                     <v-card variant="outlined" class="segment" :id="`seg-${segment.id}`"
-                            :class="{playing: playingId === segment.id, target: segment.id === Number(route.query.seg)}">
-                        <div class="d-flex align-start pa-2 ga-2">
-                            <div class="side">
-                                <div class="text-caption text-medium-emphasis">#{{ i + 1 }}</div>
-                                <v-btn :icon="playingId === segment.id ? 'mdi-stop' : 'mdi-play'" size="small" variant="tonal"
-                                       @click="togglePlay(segment)"/>
-                                <div class="text-caption text-medium-emphasis mt-1">
-                                    {{ formatMs(segment.draftStart) }}<br>{{ formatMs(segment.draftEnd) }}
-                                </div>
-                                <v-btn icon="mdi-content-cut" size="x-small" variant="text" class="mt-1"
+                            :class="{playing: playingId === segment.id, target: segment.id === Number(route.query.seg), dirty: dirty(segment)}">
+                        <!-- the head: play, number, time on the left; the tools (dim until hover) and save on the right -->
+                        <div class="head d-flex align-center ga-2">
+                            <v-btn :icon="playingId === segment.id ? 'mdi-stop' : 'mdi-play'" size="small" color="primary"
+                                   :variant="playingId === segment.id ? 'flat' : 'tonal'"
+                                   :title="playingId === segment.id ? 'Стоп' : 'Слушать фрагмент'" @click="togglePlay(segment)"/>
+                            <span class="num">#{{ i + 1 }}</span>
+                            <span class="time" title="Начало – конец, длительность"
+                                  :class="{moved: segment.draftStart !== segment.start_ms || segment.draftEnd !== segment.end_ms}">
+                                {{ formatMs(segment.draftStart) }} – {{ formatMs(segment.draftEnd) }}
+                                <span class="len">{{ ((segment.draftEnd - segment.draftStart) / 1000).toFixed(1) }} с</span>
+                            </span>
+                            <v-spacer/>
+                            <div class="tools d-flex align-center ga-1">
+                                <v-btn-toggle v-model="segment.mode" mandatory divided variant="outlined" color="primary" class="modes">
+                                    <v-btn v-for="(m, key) in MODES" :key="key" :value="key" :title="m.title">{{ m.label }}</v-btn>
+                                </v-btn-toggle>
+                                <v-btn icon="mdi-code-brackets" size="small" :variant="segment.showRaw ? 'tonal' : 'text'"
+                                       :color="segment.showRaw ? 'primary' : undefined"
+                                       :title="segment.showRaw ? 'Скрыть разметку' : 'Показать разметку'"
+                                       @click="segment.showRaw = !segment.showRaw"/>
+                                <v-btn icon="mdi-content-cut" size="small" :variant="segment.cut ? 'tonal' : 'text'"
                                        :color="segment.cut ? 'error' : undefined"
                                        :title="segment.cut ? 'Разрезать по красной линии' : 'Разрезать: отметить паузу'"
                                        @click="split(segment, i)"/>
-                                <v-btn icon="mdi-delete-outline" size="x-small" variant="text" title="Удалить сегмент"
-                                       class="mt-1" @click="deleteSegment(segment, i)"/>
+                                <v-menu location="bottom end">
+                                    <template #activator="{props}">
+                                        <v-btn v-bind="props" icon="mdi-dots-vertical" size="small" variant="text" title="Ещё"/>
+                                    </template>
+                                    <v-list density="compact">
+                                        <v-list-item prepend-icon="mdi-delete-outline" base-color="error" title="Удалить сегмент…"
+                                                     @click="deleteSegment(segment, i)"/>
+                                    </v-list>
+                                </v-menu>
                             </div>
-                            <div class="flex-grow-1 min-w-0">
-                                <SegmentWaveform :peaks="peaks" class="mb-1"
-                                                 v-model:start="segment.draftStart" v-model:end="segment.draftEnd"
-                                                 :view-start="Math.max(0, segment.start_ms - pad(segment))"
-                                                 :view-end="segment.end_ms + pad(segment)"
-                                                 :min="track.segments[i - 1]?.draftEnd ?? 0"
-                                                 :max="track.segments[i + 1]?.draftStart ?? trackEndMs"
-                                                 :playhead="playingId === segment.id ? playhead : null"
-                                                 :cut="segment.cut" @cut="ms => segment.cut = pickCut(peaks, segment.start_ms, segment.end_ms, ms)"/>
-                                <div class="d-flex align-start ga-1 mb-1">
-                                    <FuriganaText v-if="segment.mode === 'full'" v-model="segment.draft"
-                                                  class="preview flex-grow-1" @caret="c => segment.caret = c"/>
-                                    <div v-else class="preview flex-grow-1" v-html="render(segment.draft, segment.mode)"></div>
-                                    <v-btn size="x-small" variant="text" class="mode-btn" :title="MODES[segment.mode].title"
-                                           @click="nextMode(segment)">{{ MODES[segment.mode].label }}</v-btn>
-                                    <v-btn :icon="segment.showRaw ? 'mdi-eye-off-outline' : 'mdi-eye-outline'" size="x-small"
-                                           variant="text" :title="segment.showRaw ? 'Скрыть разметку' : 'Показать разметку'"
-                                           @click="segment.showRaw = !segment.showRaw"/>
-                                </div>
-                                <template v-if="segment.showRaw">
-                                <v-textarea v-model="segment.draft" rows="1" auto-grow density="compact" hide-details
-                                            variant="outlined" class="jp" @keydown.meta.enter="save(segment)"
-                                            @click="rememberCaret(segment, $event)" @keyup="rememberCaret(segment, $event)"
-                                            @keydown.ctrl.enter="save(segment)"/>
-                                <div v-if="segment.raw_text && segment.raw_text !== stripFurigana(segment.draft)"
-                                     class="text-caption text-medium-emphasis mt-1" title="Исходная расшифровка">
-                                    raw: {{ segment.raw_text }}
-                                </div>
+                            <!-- a fixed slot: the tools do not jump when save appears -->
+                            <div class="save-slot d-flex justify-end ga-1">
+                                <template v-if="dirty(segment)">
+                                    <v-btn icon="mdi-undo" size="small" variant="text" title="Отменить правки"
+                                           @click="resetDraft(segment)"/>
+                                    <v-btn color="primary" variant="flat" prepend-icon="mdi-content-save" class="text-none"
+                                           title="Сохранить (⌘/Ctrl+Enter)" :loading="segment.saving" @click="save(segment)">
+                                        Сохранить
+                                    </v-btn>
                                 </template>
                             </div>
-                            <div class="d-flex flex-column ga-1">
-                                <v-btn icon="mdi-content-save" size="small" color="primary" title="Сохранить (⌘/Ctrl+Enter)"
-                                       :disabled="!dirty(segment)" :loading="segment.saving" @click="save(segment)"/>
-                                <v-btn v-if="dirty(segment)" icon="mdi-undo" size="small" variant="text" title="Отменить правки"
-                                       @click="resetDraft(segment)"/>
+                        </div>
+
+                        <SegmentWaveform :peaks="peaks" class="wave"
+                                         v-model:start="segment.draftStart" v-model:end="segment.draftEnd"
+                                         :view-start="Math.max(0, segment.start_ms - pad(segment))"
+                                         :view-end="segment.end_ms + pad(segment)"
+                                         :min="track.segments[i - 1]?.draftEnd ?? 0"
+                                         :max="track.segments[i + 1]?.draftStart ?? trackEndMs"
+                                         :playhead="playingId === segment.id ? playhead : null"
+                                         :cut="segment.cut" @cut="ms => segment.cut = pickCut(peaks, segment.start_ms, segment.end_ms, ms)"/>
+
+                        <div v-if="segment.cut" class="cut-hint d-flex align-center ga-2">
+                            <v-icon icon="mdi-content-cut" size="small" color="error"/>
+                            <span>
+                                Разрез на {{ formatMs(segment.cut.at) }}. Клик по волне — переставить,
+                                клик в тексте — где делить текст.
+                            </span>
+                            <v-spacer/>
+                            <v-btn size="small" variant="text" class="text-none" @click="segment.cut = null">Отмена</v-btn>
+                            <v-btn size="small" color="error" variant="flat" class="text-none" @click="split(segment, i)">Разрезать</v-btn>
+                        </div>
+
+                        <FuriganaText v-if="segment.mode === 'full'" v-model="segment.draft"
+                                      class="preview" @caret="c => segment.caret = c"/>
+                        <div v-else class="preview" v-html="render(segment.draft, segment.mode)"></div>
+
+                        <div v-if="segment.showRaw" class="raw">
+                            <v-textarea v-model="segment.draft" rows="1" auto-grow density="compact" hide-details
+                                        variant="outlined" class="jp" label="Разметка"
+                                        @keydown.meta.enter="save(segment)" @keydown.ctrl.enter="save(segment)"
+                                        @click="rememberCaret(segment, $event)" @keyup="rememberCaret(segment, $event)"/>
+                            <div class="d-flex text-caption text-medium-emphasis mt-1 ga-4">
+                                <span v-if="segment.raw_text && segment.raw_text !== stripFurigana(segment.draft)"
+                                      title="Исходная расшифровка">Расшифровка: {{ segment.raw_text }}</span>
+                                <v-spacer/>
+                                <span class="text-no-wrap">⌘/Ctrl+Enter — сохранить</span>
                             </div>
                         </div>
                     </v-card>
 
-                    <div v-if="i < track.segments.length - 1" class="text-center">
-                        <v-btn size="x-small" variant="text" prepend-icon="mdi-link-variant" @click="mergeNext(segment, i)">
-                            склеить #{{ i + 1 }} и #{{ i + 2 }}
-                        </v-btn>
+                    <div v-if="i < track.segments.length - 1" class="merge-gap">
+                        <v-btn icon="mdi-link-variant" size="x-small" variant="tonal"
+                               :title="`Склеить #${i + 1} и #${i + 2}`" @click="mergeNext(segment, i)"/>
                     </div>
                 </template>
             </template>
@@ -171,13 +201,12 @@ const router = useRouter();
 const tree = ref([]);
 const opened = ref([]);
 const track = ref(null);
-// How each segment's text is shown; its own button switches it
+// How each segment's text is shown; picked per segment in its head
 const MODES = {
-    full: {label: '字＋あ', title: 'Фуригана (клик по чтению — изменить)', next: 'hiragana'},
-    hiragana: {label: 'かな', title: 'Только хирагана', next: 'kanji'},
-    kanji: {label: '漢字', title: 'Без чтений', next: 'full'},
+    full: {label: '字＋あ', title: 'Фуригана (клик по чтению — изменить)'},
+    hiragana: {label: 'かな', title: 'Только хирагана'},
+    kanji: {label: '漢字', title: 'Без чтений'},
 };
-const nextMode = s => s.mode = MODES[s.mode].next;
 
 const activated = computed(() => route.query.track ? [Number(route.query.track)] : []);
 
@@ -361,8 +390,7 @@ async function split(segment, i) {
         return;
     }
     if (!segment.cut) {
-        segment.cut = pickCut(peaks.value, segment.start_ms, segment.end_ms);
-        notify('Отметил самую длинную паузу. Поправьте кликом по волне, курсором в тексте задайте раздел и нажмите ✂ ещё раз', 'info');
+        segment.cut = pickCut(peaks.value, segment.start_ms, segment.end_ms);  // the card shows what to do next
         return;
     }
     const {at, resume} = segment.cut;
@@ -529,39 +557,144 @@ onUnmounted(stop);
     max-width: 900px;
 }
 
-.min-w-0 {
-    min-width: 0;
-}
-
-.segment.target {
-    border-color: rgb(var(--v-theme-warning));
-    border-width: 2px;
-}
-
 .found-segment {
     padding-left: 28px !important;
     font-size: 0.9em;
 }
 
-.segment.playing {
-    border-color: rgb(var(--v-theme-primary));
+/* Segment card: head, waveform, text (the main thing), markup on demand */
+.segment {
+    padding: 8px 12px 10px;
+    border-radius: 10px;
+    transition: border-color 0.15s, box-shadow 0.15s, background-color 0.15s;
 }
 
-.side {
-    width: 56px;
-    text-align: center;
-    flex-shrink: 0;
+.segment:hover {
+    border-color: rgba(var(--v-theme-on-surface), 0.32);
+}
+
+.segment.playing {
+    border-color: rgb(var(--v-theme-primary));
+    background: rgba(var(--v-theme-primary), 0.03);
+}
+
+.segment.target {
+    box-shadow: 0 0 0 2px rgb(var(--v-theme-warning));
+}
+
+/* unsaved edits: an amber bar on the left */
+.segment.dirty {
+    box-shadow: inset 3px 0 0 rgb(var(--v-theme-warning));
+}
+
+.segment.target.dirty {
+    box-shadow: 0 0 0 2px rgb(var(--v-theme-warning)), inset 3px 0 0 rgb(var(--v-theme-warning));
+}
+
+.head {
+    min-height: 36px;
+}
+
+.num {
+    font-weight: 600;
+    color: rgba(var(--v-theme-on-surface), 0.7);
+}
+
+.time {
+    font-size: 0.8rem;
+    font-variant-numeric: tabular-nums;
+    color: rgba(var(--v-theme-on-surface), 0.55);
+}
+
+.time.moved {
+    color: rgb(var(--v-theme-warning));
+}
+
+.len {
+    margin-left: 6px;
+    opacity: 0.75;
+}
+
+/* the secondary tools stay quiet until the card is hovered or focused */
+.tools {
+    opacity: 0.4;
+    transition: opacity 0.15s;
+}
+
+.segment:hover .tools, .segment:focus-within .tools, .segment.dirty .tools {
+    opacity: 1;
+}
+
+.modes {
+    height: 28px;
+}
+
+.modes .v-btn {
+    min-width: 0;
+    padding: 0 8px;
+    font-size: 0.8rem;
+    letter-spacing: 0;
+}
+
+.save-slot {
+    min-width: 184px;
+}
+
+.wave {
+    margin: 4px 0 2px;
+}
+
+.cut-hint {
+    font-size: 0.8rem;
+    padding: 4px 4px 4px 8px;
+    margin-bottom: 2px;
+    border-radius: 6px;
+    background: rgba(229, 57, 53, 0.07);
 }
 
 .preview {
-    font-size: 1.4em;
-    line-height: 2;
-    min-height: 2em;
+    font-size: 1.6em;
+    line-height: 2.1;
+    min-height: 2.1em;
+    padding: 0 2px;
 }
 
-.mode-btn {
-    min-width: 0;
-    padding: 0 6px;
+.raw {
+    margin-top: 6px;
+    padding-top: 8px;
+    border-top: 1px dashed rgba(var(--v-border-color), var(--v-border-opacity));
+}
+
+/* between cards: a quiet link to merge the neighbours */
+.merge-gap {
+    position: relative;
+    height: 28px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+}
+
+.merge-gap::before {
+    content: '';
+    position: absolute;
+    left: 15%;
+    right: 15%;
+    top: 50%;
+    border-top: 1px dashed transparent;
+    transition: border-color 0.15s;
+}
+
+.merge-gap:hover::before {
+    border-color: rgba(var(--v-theme-primary), 0.5);
+}
+
+.merge-gap .v-btn {
+    opacity: 0.35;
+    transition: opacity 0.15s;
+}
+
+.merge-gap:hover .v-btn, .merge-gap .v-btn:focus-visible {
+    opacity: 1;
 }
 
 .preview :deep(rt) {
